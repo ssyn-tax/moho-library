@@ -1207,6 +1207,7 @@ function redPull(){
   if(RED.visited){ // 다녀온 뒤: 평범한 '대출 중'
     fragment={lent:true,limbo:true,ii:undefined,imgCall:'—',due:new Date(),pi:{}}; pull={t:0,dur:0.7}; state='pulling'; Snd.pull(); return; }
   state='redbook'; hideHint(); Snd.pull();
+  try{ RED.frame.contentWindow.__limbo.S.init(); }catch(e){} // 누르는 순간 보존서고 소리도 깨워둠(아직 무음)
   const bw=toWorld(b.face,b.x,b.y,b.z), q0=camera.quaternion.clone(), p0=camera.position.clone();
   const fwd=new V3(0,0,-1).applyQuaternion(q0), hold=p0.clone().addScaledVector(fwd,0.42);
   const bk=makeBook(); bk.position.copy(bw); bk.quaternion.copy(q0); bk.scale.setScalar(0.6); bk.userData.left.rotation.y=0; scene.add(bk); RED.obj=bk;

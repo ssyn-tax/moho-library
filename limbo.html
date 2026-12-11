@@ -157,7 +157,7 @@ const Snd=(()=>{ let ctx=null, stepsG=null, master=null; const buf={};
   const b64=s=>{const b=atob(s),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u.buffer;};
   function unlock(){ try{ const b=ctx.createBuffer(1,1,22050), s=ctx.createBufferSource(); s.buffer=b; s.connect(ctx.destination); s.start(0); }catch(e){} }
   function init(){ if(ctx){ if(ctx.state!=='running'){ ctx.resume(); unlock(); } return; } const AC=window.AudioContext||window.webkitAudioContext; if(!AC) return; ctx=new AC();
-    master=ctx.createGain(); master.gain.value=want; an=ctx.createAnalyser(); master.connect(an);   // 도서관 안에 숨어 있는 동안은 무음 master.connect(ctx.destination);
+    master=ctx.createGain(); master.gain.value=want; an=ctx.createAnalyser(); master.connect(an); master.connect(ctx.destination);   // embed일 땐 want=0 → 무음으로 시작
     stepsG=ctx.createGain(); stepsG.gain.value=0; stepsG.connect(master);
     for(const k of ['steps','water','fall','impact']) ctx.decodeAudioData(b64(SND[k]),b=>{ buf[k]=b;
       if(k==='steps'){ const s=ctx.createBufferSource(); s.buffer=b; s.loop=true; s.connect(stepsG); s.start(); }
