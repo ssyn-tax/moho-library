@@ -244,7 +244,8 @@ const insts=faceGroups.map((g,f)=>{const m=new THREE.InstancedMesh(box,new THREE
 const dummy=new THREE.Object3D(), tmpC=new THREE.Color();
 function setBook(i,offset=0,bright=null){
   const b=books[i], inst=insts[b.face]; dummy.position.set(b.x+b.side*(offset||b.base||0),b.y,b.z); dummy.scale.set(b.d,b.h,b.w); dummy.updateMatrix();
-  inst.setMatrixAt(b.fi,dummy.matrix); tmpC.setScalar(bright??b.c); inst.setColorAt(b.fi,tmpC);
+  if(b.hidden){ dummy.scale.set(1e-4,1e-4,1e-4); dummy.updateMatrix(); }
+  inst.setMatrixAt(b.fi,dummy.matrix); if(b.red) tmpC.setRGB(1,.03,.02); else tmpC.setScalar(bright??b.c); inst.setColorAt(b.fi,tmpC);
   inst.instanceMatrix.needsUpdate=true; if(inst.instanceColor) inst.instanceColor.needsUpdate=true;
 }
 books.forEach((_,i)=>setBook(i));
@@ -270,13 +271,15 @@ function eyePose(s,z){
 let rt, W, H;
 const postScene=new THREE.Scene(), postCam=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 const postMat=new THREE.ShaderMaterial({
-  uniforms:{tDiffuse:{value:null},ink:{value:new THREE.Vector3(...INK.map(v=>v/255))},paper:{value:new THREE.Vector3(...PAPER.map(v=>v/255*(matchMedia('(pointer:coarse)').matches?0.8:1)))},exposure:{value:1.15},crunch:{value:1}},
+  uniforms:{tDiffuse:{value:null},red:{value:new THREE.Vector3(.847,.149,.102)},ink:{value:new THREE.Vector3(...INK.map(v=>v/255))},paper:{value:new THREE.Vector3(...PAPER.map(v=>v/255*(matchMedia('(pointer:coarse)').matches?0.8:1)))},exposure:{value:1.15},crunch:{value:1}},
   vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}`,
-  fragmentShader:`uniform sampler2D tDiffuse;uniform vec3 ink;uniform vec3 paper;uniform float exposure;uniform float crunch;varying vec2 vUv;
+  fragmentShader:`uniform sampler2D tDiffuse;uniform vec3 red;uniform vec3 ink;uniform vec3 paper;uniform float exposure;uniform float crunch;varying vec2 vUv;
     float bayer2(vec2 a){a=floor(a);return fract(a.x/2.+a.y*a.y*.75);}
     #define bayer4(a) (bayer2(.5*(a))*.25+bayer2(a))
     #define bayer8(a) (bayer4(.5*(a))*.25+bayer2(a))
-    void main(){vec3 c=texture2D(tDiffuse,vUv).rgb;float l=dot(c,vec3(.299,.587,.114));
+    void main(){vec3 c=texture2D(tDiffuse,vUv).rgb;
+      if(c.r>.05&&c.r>3.*max(c.g,c.b)){ float rt=bayer8(gl_FragCoord.xy)+1./128.; gl_FragColor=vec4(min(1.,c.r*2.2)>rt?red:ink,1.); return; }
+      float l=dot(c,vec3(.299,.587,.114));
       l=1.-exp(-l*exposure*2.2);l=pow(l,1./1.8);l=mix(l,smoothstep(.18,.9,l),crunch);float t=bayer8(gl_FragCoord.xy)+1./128.;
       gl_FragColor=vec4(l>t?paper:ink,1.);}`
 });
@@ -378,6 +381,7 @@ const Snd=(()=>{
     thud(gain=0.5){ if(!ok())return; noise(0.16,'lowpass',180,1,gain,0.004); },
     dark(){ if(!ok())return; play('flicker',0.18,0); },
     get on(){return on;},
+    duck(v){ if(master) master.gain.setTargetAtTime(v&&on?0.9:0,ctx.currentTime,0.3); },
     toggle(){ on=!on; if(master) master.gain.setTargetAtTime(on?0.9:0,ctx.currentTime,0.05); return on; },
     amb(level,roomLevel=0){ if(amb) amb.gain.value=level; if(room) room.gain.value=roomLevel; },
     // 발소리: 낮은 쿵 + 짧은 바닥 마찰
@@ -522,6 +526,7 @@ function pickAt(cx,cy){
   const fi=insts.indexOf(h.object);
   if(fi>=0){
     const bi=faceBooks[fi][h.instanceId], ii=fragOfBook.get(bi);
+    if(bi===RED.i) return {book:bi};
     if(ii!==undefined&&!storedImg.has(ii)) return {book:bi};
     const b=books[bi]; return {tg:new V2(sFace(b.face)+ROW_X[b.row]+b.side*S/2,b.z)};
   }
@@ -545,15 +550,20 @@ function onTap(x,y){
   }
 }
 let ptr=null;
-canvas.addEventListener('pointerdown',e=>{ptr={x:e.clientX,y:e.clientY,lx:e.clientX,ly:e.clientY,drag:false};canvas.setPointerCapture(e.pointerId);});
+// 누르고 있으면 걷기(마우스·터치 같음), 끌면 둘러보기, 짧게 누르면 기존처럼 꺼내기/이동
+let holdF=false;
+function holdStop(){ if(holdF){ holdF=false; keys.delete('f'); } }
+canvas.addEventListener('pointerdown',e=>{ptr={x:e.clientX,y:e.clientY,lx:e.clientX,ly:e.clientY,drag:false,hold:false};canvas.setPointerCapture(e.pointerId);
+  const me=ptr; setTimeout(()=>{ if(ptr!==me||!ready) return; if(state==='walking'){ walker={s:walker.s,z:walker.z}; state='free'; }
+    if(state==='free'){ me.hold=true; holdF=true; keys.add('f'); Snd.init(); } },250); });
 canvas.addEventListener('pointermove',e=>{
   if(!ptr) return;
   const dx=e.clientX-ptr.lx, dy=e.clientY-ptr.ly; ptr.lx=e.clientX; ptr.ly=e.clientY;
   if(!ptr.drag&&Math.hypot(e.clientX-ptr.x,e.clientY-ptr.y)>7) ptr.drag=true;
   if(ptr.drag&&state==='free') look(dx,dy);
 });
-canvas.addEventListener('pointerup',e=>{ if(ptr&&!ptr.drag) onTap(e.clientX,e.clientY); ptr=null; });
-canvas.addEventListener('pointercancel',()=>{ptr=null;});
+canvas.addEventListener('pointerup',e=>{ if(ptr&&!ptr.drag&&!ptr.hold) onTap(e.clientX,e.clientY); ptr=null; holdStop(); });
+canvas.addEventListener('pointercancel',()=>{ptr=null; holdStop();});
 // 드래그로 둘러보기: 지금 서 있는 면의 '위'를 축으로 좌우, 카메라 오른쪽 축으로 위아래
 function look(dx,dy){
   const up=eyePose(walker.s,walker.z).up, k=0.0045;
@@ -627,17 +637,17 @@ function ascend(){
 const titleEl=document.getElementById('title');
 /* ---------- 출처: 채집한 42권 + 소리 ---------- */
 const BOOKS=[{"c": "001.44", "t": "세계 괴물 백과", "a": "류싱", "i": "979-11-91117-73-8", "ni": 3, "ns": 3}, {"c": "020", "t": "한국 북디자인 100년", "a": "박대헌", "i": "978-89-509-5197-9", "ni": 1, "ns": 1}, {"c": "034", "t": "1%를 위한 상식 백과", "a": "베탄 패트릭, 존 톰슨", "i": "978-89-91958-93-7", "ni": 5, "ns": 5}, {"c": "041", "t": "거품예찬", "a": "최재천", "i": "", "ni": 1, "ns": 1}, {"c": "069", "t": "도서관 여행하는 법", "a": "임윤희", "i": "979-11-89683-08-5", "ni": 3, "ns": 3}, {"c": "069.04", "t": "박물관은 조용하지 않다", "a": "이연화", "i": "979-11-89352-83-7", "ni": 4, "ns": 6}, {"c": "107", "t": "철학가게", "a": "피터 월리", "i": "978-89-98739-04-1", "ni": 6, "ns": 10}, {"c": "160.99", "t": "현대철학자들", "a": "김진", "i": "978-89-7868-178-0", "ni": 1, "ns": 1}, {"c": "179", "t": "아규멘테이션", "a": "박성희", "i": "979-11-85909-16-5", "ni": 1, "ns": 1}, {"c": "180", "t": "공간의 심리학", "a": "발터 슈미트", "i": "979-11-90467-53-7", "ni": 1, "ns": 1}, {"c": "198", "t": "철학자의 식탁에서 고기가 사라진 이유", "a": "최훈", "i": "978-89-97186-30-3", "ni": 1, "ns": 1}, {"c": "222.2", "t": "붓다순례", "a": "자현", "i": "978-89-7479-059-2", "ni": 3, "ns": 3}, {"c": "231", "t": "한권으로 배우는 신학교", "a": "알리스터 맥그래스, 존 스토트, 마크 놀 외", "i": "978-89-6097-258-2", "ni": 1, "ns": 1}, {"c": "259.3", "t": "인간완성 신과의 대화로 빛나다", "a": "김영수", "i": "978-89-6489-399-9", "ni": 1, "ns": 1}, {"c": "274", "t": "마하요가와 실재사십송 주석", "a": "락슈마나 사르마", "i": "", "ni": 1, "ns": 1}, {"c": "280", "t": "10대가 묻고, 이슬람이 답하다", "a": "람야 카도르, 라베야 뮐러", "i": "979-11-5782-036-8", "ni": 3, "ns": 3}, {"c": "308", "t": "숨은노동찾기", "a": "최규화, 정윤영, 신정임", "i": "978-89-97889-87-7", "ni": 2, "ns": 2}, {"c": "320", "t": "마르크스의 자본, 판도라의 상자를 열다", "a": "강신준", "i": "978-89-5828-617-2", "ni": 1, "ns": 1}, {"c": "332.2", "t": "가족을 폐지하라", "a": "소피 루이스", "i": "979-11-92988-02-3", "ni": 1, "ns": 1}, {"c": "337.1", "t": "욕구들", "a": "캐럴라인 냅", "i": "979-11-6405-106-9", "ni": 3, "ns": 3}, {"c": "397.23", "t": "21세기 동북아 해양전략", "a": "임경한, 오순근, 박남태, 정재호, 김기주", "i": "978-89-6324-431-0", "ni": 1, "ns": 1}, {"c": "401", "t": "카오스와 코스모스", "a": "요아힘 부블라트", "i": "89-8498-222-9", "ni": 4, "ns": 4}, {"c": "404", "t": "소스필드", "a": "데이비드 윌콕", "i": "978-89-93174-38-0", "ni": 1, "ns": 1}, {"c": "431.14", "t": "주기율표를 읽는 시간", "a": "김병민", "i": "978-89-6262-332-1", "ni": 1, "ns": 1}, {"c": "437", "t": "기본 유기 화학", "a": "김경태, 안광현, 정낙철", "i": "978-89-6218-161-6", "ni": 2, "ns": 1}, {"c": "507.5", "t": "과학편집광의 비밀 서재", "a": "릭 베이어", "i": "978-89-255-3971-3", "ni": 5, "ns": 5}, {"c": "510.99", "t": "미친 연구 위대한 발견", "a": "빌리 우드워드", "i": "", "ni": 1, "ns": 1}, {"c": "552.02", "t": "머시닝센터와 Mastercam X", "a": "박원규, 이훈, 박용민", "i": "978-89-92592-31-4", "ni": 1, "ns": 1}, {"c": "591", "t": "살림하는 여자의 부엌", "a": "김연화", "i": "979-11-956555-2-6", "ni": 2, "ns": 1}, {"c": "601", "t": "궁극의 리스트", "a": "움베르토 에코", "i": "978-89-329-1052-9", "ni": 11, "ns": 9}, {"c": "617", "t": "코르뷔지에 넌 오늘도 행복하니", "a": "에이리가족, 네임리스건축", "i": "978-89-7059-020-2", "ni": 2, "ns": 1}, {"c": "630.1", "t": "공예란 무엇인가", "a": "하워드 리사티", "i": "978-89-408-0401-8", "ni": 1, "ns": 1}, {"c": "754", "t": "국가대표 독일어 단어정복자", "a": "서우석", "i": "978-89-97343-18-8", "ni": 1, "ns": 1}, {"c": "774", "t": "테마별 스페인 단어", "a": "박선경", "i": "978-89-92683-37-1", "ni": 4, "ns": 4}, {"c": "808", "t": "마크 트웨인 여행기 하", "a": "마크 트웨인", "i": "978-89-08-07180-3", "ni": 2, "ns": 1}, {"c": "841", "t": "운율? 그리고 의미?", "a": "루이스 캐럴", "i": "", "ni": 1, "ns": 1}, {"c": "846", "t": "떠나는 자와 남는 자의 마지막 수업", "a": "앤더슨 쿠퍼, 글로리아 밴더빌트", "i": "978-89-8407-591-7", "ni": 1, "ns": 1}, {"c": "893", "t": "아프리카 우화집", "a": "카마 시오르 카만다", "i": "978-89-356-6507-5", "ni": 6, "ns": 6}, {"c": "904", "t": "시오노 나나미의 국가와 역사", "a": "시오노 나나미", "i": "979-11-86406-01-4", "ni": 3, "ns": 3}, {"c": "916", "t": "아미르 티무르", "a": "성동기", "i": "978-89-91958-46-3", "ni": 1, "ns": 1}, {"c": "918", "t": "역사서설", "a": "이븐 할둔", "i": "", "ni": 1, "ns": 1}, {"c": "987.9", "t": "남극의 여름", "a": "프랑수아&엠마뉘엘 르파주", "i": "978-89-6052-002-8", "ni": 5, "ns": 5}];
-const SOUNDS=[{"id": "251435", "by": "colo777", "t": "steps in corridor", "use": "발소리"}, {"id": "856497", "by": "xkeril", "t": "turning page heavy paper", "use": "책장 넘기기"}, {"id": "220828", "by": "el_wilk", "t": "turning pages and flipping through pages", "use": "멀리서 나는 책장 소리"}, {"id": "51462", "by": "andrenascimento", "t": "basket ball 03 drop", "use": "책 꺼내기"}, {"id": "349863", "by": "jtnewlin13", "t": "leather jacket wooshes", "use": "트레이에 넣기"}, {"id": "59289", "by": "transitking", "t": "static and pop", "use": "디더링 풀림"}, {"id": "137", "by": "anton", "t": "keyboard typing", "use": "제목 타이핑"}, {"id": "202531", "by": "kalisemorrison", "t": "cash drawer and receipt", "use": "영수증"}, {"id": "232447", "by": "mmaruska", "t": "lights flicker on", "use": "정전"}, {"id": "108617", "by": "juskiddink", "t": "thud dry", "use": "떨어지는 책 착지"}, {"id": "208111", "by": "planman", "t": "poof of smoke", "use": "떨어지는 책"}];
+const SOUNDS=[{"id": "251435", "by": "colo777", "t": "steps in corridor", "use": "발소리"}, {"id": "856497", "by": "xkeril", "t": "turning page heavy paper", "use": "책장 넘기기"}, {"id": "220828", "by": "el_wilk", "t": "turning pages and flipping through pages", "use": "멀리서 나는 책장 소리"}, {"id": "51462", "by": "andrenascimento", "t": "basket ball 03 drop", "use": "책 꺼내기"}, {"id": "349863", "by": "jtnewlin13", "t": "leather jacket wooshes", "use": "트레이에 넣기 · 보존서고 낙하"}, {"id": "59289", "by": "transitking", "t": "static and pop", "use": "디더링 풀림"}, {"id": "137", "by": "anton", "t": "keyboard typing", "use": "제목 타이핑"}, {"id": "202531", "by": "kalisemorrison", "t": "cash drawer and receipt", "use": "영수증"}, {"id": "232447", "by": "mmaruska", "t": "lights flicker on", "use": "정전"}, {"id": "108617", "by": "juskiddink", "t": "thud dry", "use": "떨어지는 책 착지"}, {"id": "208111", "by": "planman", "t": "poof of smoke", "use": "떨어지는 책"}, {"id": "469009", "by": "innorecords", "t": "relaxing mountains rivers streams running water", "use": "보존서고 물소리"}, {"id": "232358", "by": "richerlandtv", "t": "heavy impacts", "use": "보존서고 착지"}];
 const srcBtn=document.getElementById('srcBtn'), srcView=document.getElementById('srcView');
 function openSources(){
   const rows=BOOKS.map(b=>`<tr><td class="c">${esc(b.c)}</td><td>${esc(b.t)}</td><td>${esc(b.a)}</td><td class="isbn">${esc(b.i||'—')}</td><td class="n">${b.ni} · ${b.ns}</td></tr>`).join('');
-  const BY=new Set(['108617','137','51462']);   // CC BY 4.0 (나머지는 CC0)
+  const BY=new Set(['108617','137','51462','232358']);   // CC BY 4.0 (나머지는 CC0)
   // CC BY 4.0 세 개만 라이선스·편집 표시가 필요함 (CC0는 의무 없음)
   const snd=SOUNDS.map(x=>`<tr><td><a href="https://freesound.org/s/${x.id}/" target="_blank" rel="noopener">${esc(x.t)}</a>${BY.has(x.id)?' <span class="lic">(<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>, 편집함)</span>':''}</td><td>${esc(x.by)}</td></tr>`).join('');
   document.getElementById('srcBody').innerHTML=`
     <p class="sum">도서 ${BOOKS.length}권에서 이미지 ${BOOKS.reduce((a,b)=>a+b.ni,0)}개, 문장 ${BOOKS.reduce((a,b)=>a+b.ns,0)}개를 채집했습니다.</p>
     <h3>채집한 책</h3>
-    <table><thead><tr><th>청구기호</th><th>서명</th><th>저자</th><th class="isbn">ISBN</th><th class="n">이미지 · 문장</th></tr></thead><tbody>${rows}</tbody></table>
+    <table><thead><tr><th>청구기호</th><th>서명</th><th>저자</th><th class="isbn">ISBN</th><th class="n">이미지 · 문장</th></tr></thead><tbody>${rows}<tr><td class="c">—</td><td>보존서고</td><td>열람 제한</td><td class="isbn">—</td><td class="n">—</td></tr></tbody></table>
     <h3>소리</h3>
     <table><thead><tr><th>녹음 (freesound.org)</th><th>녹음한 사람</th></tr></thead><tbody>${snd}</tbody></table>`;
   srcView.style.display='flex'; srcView.scrollTop=0;
@@ -651,6 +661,7 @@ function showHint(t,ms=0){hint.textContent=t;hint.style.opacity=1;clearTimeout(h
 function hideHint(){hint.style.opacity=0;}
 
 function update(dt,time){
+  redTick(dt);
   if(fadeJ){
     fadeJ.t+=dt; if(!fadeJ.done&&fadeJ.t>=0.3){fadeJ.done=true;fadeJ.fn();}
     const f=fadeJ.t<0.3?1-fadeJ.t/0.3:(fadeJ.t-0.3)/0.35;
@@ -677,7 +688,7 @@ function update(dt,time){
     camera.position.lerpVectors(fly.p0,fly.p1,u);
     camera.quaternion.slerpQuaternions(fly.q0,fly.q1,u);
     if(fly.t>=fly.dur){
-      if(fly.down){scheduleEvent(time,true);state='free';tray.style.opacity=1;tray.style.pointerEvents='';exitBtn.style.display='block';showHint(slots.length?'바닥을 탭해 이동':(TOUCH?'바닥을 탭해 이동\n드래그로 둘러보기\n검은 책을 탭해 꺼내기':'클릭·방향키로 이동\n드래그로 둘러보기\n검은 책을 클릭해 꺼내기'),6000);}
+      if(fly.down){scheduleEvent(time,true);state='free';tray.style.opacity=1;tray.style.pointerEvents='';exitBtn.style.display='block';showHint(slots.length?'누르고 있으면 걷기':'누르고 있으면 걷기\n검은 책을 눌러 꺼내기',6000);}
       else if(exiting){exiting=false;resetCollection();state='overview';showHint('서가로 내려가기');}   // 서가 밖으로 = 담은 것 버리고 처음부터
       else {state='book';showBook();}
     }
@@ -709,7 +720,8 @@ function update(dt,time){
   } else if(state==='turning'){
     turn.t+=dt; const u=ease(Math.min(turn.t/turn.dur,1));
     camera.position.lerpVectors(turn.p0,turn.p1,u); camera.quaternion.slerpQuaternions(turn.q0,turn.q1,u);
-    if(turn.t>=turn.dur){pull={t:0,dur:0.7};state='pulling';prepareFragment();Snd.pull();if(target.floor){fbMesh.visible=false;}else if(target.ii!==undefined)outlines[target.ii].visible=false;}
+    if(turn.t>=turn.dur&&!target.floor&&target.i===RED.i){ redPull(); }
+    else if(turn.t>=turn.dur){pull={t:0,dur:0.7};state='pulling';prepareFragment();Snd.pull();if(target.floor){fbMesh.visible=false;}else if(target.ii!==undefined)outlines[target.ii].visible=false;}
   } else if(state==='pulling'){
     pull.t+=dt; const u=ease(Math.min(pull.t/pull.dur,1));
     if(!target.floor) setBook(target.i,0.16*u,0);
@@ -768,7 +780,7 @@ function showFragment(){
     fragCv.width=fragCv.height=8; fragCv.getContext('2d').clearRect(0,0,8,8);
     fragEl.querySelector('p').textContent='';
     fragEl.querySelector('.meta').textContent=`이미지 ${fragment.imgCall}`;
-    lentEl.innerHTML=`<b>대출 중</b><span>반납예정일 ${fmt(fragment.due)}</span>`; lentEl.style.display='flex';
+    lentEl.innerHTML=fragment.limbo?`<b>대출 중</b><span>반납처 보존서고</span>`:`<b>대출 중</b><span>반납예정일 ${fmt(fragment.due)}</span>`; lentEl.style.display='flex';
     goEl.innerHTML=`<button data-a="back">돌려놓기</button>`; state='reading'; fragEl.style.display='flex'; return;
   }
   fragCv.style.imageRendering='pixelated';
@@ -804,6 +816,7 @@ let back=null;
 function stepBack(){ back={t:0,dur:0.8,p0:camera.position.clone(),q0:camera.quaternion.clone(),p1:turn.p0.clone(),q1:turn.q0.clone()}; state='stepback'; }
 function putBack(){
   fragEl.style.display='none';
+  if(fragment.limbo){ setBook(target.i); target=null; Snd.pull(); stepBack(); return; }
   if(fragment.lent){ // 대출 중인 책: 이번 방문 동안 평범한 책으로
     lentOut.add(fragment.ii); const b=books[target.i]; b.base=0; b.c=b.c0; setBook(target.i); outlines[fragment.ii].visible=false; target=null; Snd.pull(); stepBack(); return; }
   if(target.floor){ fbMesh.visible=true; target=null; stepBack(); return; }   // 바닥 책은 그 자리에 둠
@@ -981,7 +994,9 @@ function paintReceipt(g,W,o){
   row('청구기호','분류 불가',y); y+=20;
   row('저자','익명의 독자',y); y+=20;
   row('쪽수',String(o.slots.length),y); y+=20;
-  row('대출일',fmt(RCP.date),y); y+=14;
+  row('대출일',fmt(RCP.date),y);
+  if(RED.stay>0){ y+=20; const m=Math.round(RED.stay*RED.K/60); row('보존서고 체류',`${Math.floor(m/60)}시간 ${m%60}분`,y); }
+  y+=14;
   o.slots.forEach((f,i)=>{
     hr(y); y+=18;
     txt(String(i+1).padStart(2,'0'),M,y,11,'left',.6); y+=10;
@@ -1144,12 +1159,114 @@ hint.textContent='서가 정리 중…';
 
 DATA=DATA_INLINE; DATA.images.forEach(im=>{if(IMG_B64[im.src]) im.src='data:image/jpeg;base64,'+IMG_B64[im.src];}); placeFragments(); SENT_ORDER=shuffle(DATA.sentences.length); ready=true; showHint('서가로 내려가기');
 const clock=new THREE.Clock();
-renderer.setAnimationLoop(()=>{
+/* =========================================================
+   빨간 책 → 보존서고 (limbo.html 을 같은 화면 위에 띄움)
+   ========================================================= */
+const RED={i:-1,shown:false,visited:false,stay:0,freeT:0,K:60,frame:null,ready:false,t0:0,obj:null,anim:null,home:null};
+function redTick(dt){
+  if(!RED.shown&&ready&&(state==='free'||state==='walking')){ RED.freeT+=dt; if(RED.freeT>(/[?&]red\b/.test(location.search)?5:120)||slots.length>=2) showRed(); }
+  if(RED.anim){ RED.anim(dt); }
+}
+function showRed(){
+  const cam=camera.position, cand=[];
+  books.forEach((b,i)=>{ if(fragOfBook.has(i)||b.level<2||b.level>3) return; const d=toWorld(b.face,b.x,b.y,b.z).distanceTo(cam); if(d>4&&d<13) cand.push(i); });
+  if(!cand.length) return;
+  const i=cand[Math.floor(Math.random()*cand.length)], b=books[i];
+  b.red=true; b.base=0.035; setBook(i); RED.i=i; RED.shown=true; preloadLimbo();
+}
+function preloadLimbo(){
+  if(RED.frame) return;
+  const f=document.createElement('iframe'); f.src='limbo.html?embed=1'; f.allow='autoplay';
+  f.style.cssText='position:fixed;inset:0;width:100%;height:100%;border:0;z-index:50;visibility:hidden;background:#ededeb';
+  document.body.appendChild(f); RED.frame=f;
+}
+addEventListener('message',e=>{ const d=e.data||{};
+  if(d.type==='limbo-ready') RED.ready=true;
+  if(d.type==='limbo-exit') limboExit(!!d.found);
+});
+const whiteEl=document.createElement('div'); whiteEl.style.cssText='position:fixed;inset:0;background:#ededeb;opacity:0;pointer-events:none;z-index:49;transition:opacity .35s';
+document.body.appendChild(whiteEl);
+// 펼친 책: 빨간 표지 두 장 + 흰 면 두 장
+function pageTex(){ const c=document.createElement('canvas'); c.width=256; c.height=340; const g=c.getContext('2d');
+  g.fillStyle='#fff'; g.fillRect(0,0,256,340); g.fillStyle='rgba(0,0,0,.16)';
+  for(let y=40;y<300;y+=16){ const w=150+Math.random()*60; g.fillRect(28,y,w,5); }
+  const t=new THREE.CanvasTexture(c); t.colorSpace=THREE.SRGBColorSpace; return t; }
+function makeBook(){
+  const W=0.16,Hh=0.22, g=new THREE.Group();
+  const red=new THREE.MeshBasicMaterial({color:0xff0805,fog:false,side:THREE.DoubleSide}), pg=new THREE.MeshBasicMaterial({map:pageTex(),fog:false,side:THREE.DoubleSide});
+  const mk=(mat,w,h)=>new THREE.Mesh(new THREE.PlaneGeometry(w,h),mat);
+  // 오른쪽 면(고정): 흰 면, 뒤는 표지
+  const right=new THREE.Group(); const rp=mk(pg,W,Hh); rp.position.x=W/2; rp.position.z=0.001; const rc=mk(red,W*1.03,Hh*1.03); rc.position.x=W/2; right.add(rp,rc);
+  // 왼쪽 면(돌아가며 열림): 앞은 표지, 안쪽은 흰 면
+  const left=new THREE.Group(); const lc=mk(red,W*1.03,Hh*1.03); lc.position.set(W/2,0,0.004); const lp=mk(pg,W,Hh); lp.position.set(W/2,0,0.002); lp.rotation.y=Math.PI; left.add(lc,lp);
+  g.add(right,left); g.userData={left,W}; return g;
+}
+let redSave=null;
+function redPull(){
+  const b=books[target.i];
+  if(RED.visited){ // 다녀온 뒤: 평범한 '대출 중'
+    fragment={lent:true,limbo:true,ii:undefined,imgCall:'—',due:new Date(),pi:{}}; pull={t:0,dur:0.7}; state='pulling'; Snd.pull(); return; }
+  state='redbook'; hideHint(); Snd.pull();
+  const bw=toWorld(b.face,b.x,b.y,b.z), q0=camera.quaternion.clone(), p0=camera.position.clone();
+  const fwd=new V3(0,0,-1).applyQuaternion(q0), hold=p0.clone().addScaledVector(fwd,0.42);
+  const bk=makeBook(); bk.position.copy(bw); bk.quaternion.copy(q0); bk.scale.setScalar(0.6); bk.userData.left.rotation.y=0; scene.add(bk); RED.obj=bk;
+  redSave={p0,q0,fov:camera.fov,hold,bw};
+  let t=0; b.hidden=true;
+  RED.anim=dt=>{ t+=dt;
+    // 0–0.55 책이 서가에서 눈앞으로
+    const a=Math.min(1,t/0.55), ea=ease(a); bk.position.lerpVectors(bw,hold,ea); bk.scale.setScalar(0.6+0.4*ea);
+    if(t<0.55){ setBook(target.i,0.16*Math.min(1,t/0.2)); }
+    // 0.55–1.15 표지가 열림
+    const o=Math.min(1,Math.max(0,(t-0.55)/0.6)); bk.userData.left.rotation.y=-Math.PI*ease(o); bk.position.x+=0; 
+    const W=bk.userData.W; bk.position.copy(hold).addScaledVector(new V3(-1,0,0).applyQuaternion(q0), (W/2)*ease(o)*0); 
+    if(t>=0.55) bk.position.copy(hold).addScaledVector(new V3(1,0,0).applyQuaternion(q0),-W*0.0);
+    // 1.15–2.35 오른쪽 흰 면 가운데로 점점 빨라지며 빨려 들어감
+    const d=Math.min(1,Math.max(0,(t-1.15)/1.2)), ed=Math.pow(d,2.6);
+    const pageC=hold.clone().addScaledVector(new V3(1,0,0).applyQuaternion(q0),W/2);
+    camera.position.lerpVectors(p0,pageC.clone().addScaledVector(fwd,-0.012),ed);
+    camera.fov=redSave.fov+40*Math.pow(d,2); camera.updateProjectionMatrix();
+    if(d>0.72) whiteEl.style.opacity=1;
+    if(t>=2.35){ RED.anim=null; enterLimbo(); }
+  };
+}
+function enterLimbo(){
+  const go=()=>{ RED.t0=performance.now(); renderer.setAnimationLoop(null); Snd.duck(false);
+    RED.frame.style.visibility='visible'; RED.frame.contentWindow.postMessage({type:'limbo-enter'},'*'); try{RED.frame.focus();}catch(e){}
+    setTimeout(()=>{ whiteEl.style.transition='none'; whiteEl.style.opacity=0; },400); state='limbo'; hud.style.opacity=0; tray.style.opacity=0; exitBtn.style.display='none'; };
+  if(RED.ready) go(); else { const w=setInterval(()=>{ if(RED.ready){ clearInterval(w); go(); } },100); }
+}
+function limboExit(found){
+  RED.stay+=(performance.now()-RED.t0)/1000; RED.visited=true;
+  whiteEl.style.transition='none'; whiteEl.style.opacity=1;
+  RED.frame.remove(); RED.frame=null; RED.ready=false;
+  const b=books[target.i], bk=RED.obj, {p0,q0,hold,bw}=redSave, W=bk.userData.W;
+  const fwd=new V3(0,0,-1).applyQuaternion(q0), pageC=hold.clone().addScaledVector(new V3(1,0,0).applyQuaternion(q0),W/2);
+  camera.position.copy(pageC).addScaledVector(fwd,-0.012); camera.quaternion.copy(q0); camera.fov=redSave.fov+40; camera.updateProjectionMatrix();
+  clock.getDelta(); renderer.setAnimationLoop(LOOP); Snd.duck(true); state='redbook';
+  tray.style.opacity=1; exitBtn.style.display='block';
+  requestAnimationFrame(()=>{ whiteEl.style.transition='opacity .5s'; whiteEl.style.opacity=0; });
+  let t=0;
+  RED.anim=dt=>{ t+=dt;
+    // 0–1.1 흰 면에서 빠르게 빨려 나옴(처음 가장 빠름)
+    const a=Math.min(1,t/1.1), ea=1-Math.pow(1-a,3);
+    camera.position.lerpVectors(pageC.clone().addScaledVector(fwd,-0.012),p0,ea); camera.fov=redSave.fov+40*(1-ea); camera.updateProjectionMatrix();
+    // 1.1–1.6 표지가 덮임, 1.6–2.1 서가로 들어감
+    const c=Math.min(1,Math.max(0,(t-1.1)/0.5)); bk.userData.left.rotation.y=-Math.PI*(1-ease(c));
+    const r=Math.min(1,Math.max(0,(t-1.6)/0.5)), er=ease(r); bk.position.lerpVectors(hold,bw,er); bk.scale.setScalar(1-0.4*er);
+    if(t>=2.1){ RED.anim=null; scene.remove(bk); RED.obj=null;
+      b.hidden=false; b.red=false; b.c=0; b.base=0.035; setBook(target.i);
+      const o=new THREE.LineSegments(edgeG,outMat); o.position.set(b.x+b.side*b.base,b.y,b.z); o.scale.set(b.d*1.03,b.h*1.03,b.w*1.12); faceGroups[b.face].add(o);
+      target=null; stepBack(); }
+  };
+}
+
+const LOOP=()=>{
   const dt=Math.min(clock.getDelta(),0.05);
   update(dt,clock.elapsedTime);
   renderer.setRenderTarget(rt); renderer.render(scene,camera);
   renderer.setRenderTarget(null); renderer.render(postScene,postCam);
-});
+};
+renderer.setAnimationLoop(LOOP);
 window.__debug={setScan:v=>{SCAN=v;},saveCanvas:()=>{const c=document.createElement('canvas');renderReceipt(c,360,2,true);return c.toDataURL('image/png');},ev:n=>{const e=EVENTS[n](); if(e&&!e.done) EV.active=e; return !!e;},force:o=>Object.assign(FORCE,o),get floor(){return !!floorBook;},goFloor:()=>walkToFloor(),get state(){return state;},onTap,turnPage,pickAt,goBook:i=>walkTo(null,imgBook[i]),nearest:()=>{let best=-1,bd=1e9;DATA.images.forEach((_,i)=>{if(storedImg.has(i))return;const b=books[imgBook[i]];const p=toWorld(b.face,b.x,b.y,b.z);const d=p.distanceTo(camera.position);if(d<bd){bd=d;best=i;}});return best;},get walker(){return walker;},get slots(){return slots.length;}};
 </script>
 </body>
