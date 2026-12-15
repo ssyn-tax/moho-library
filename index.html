@@ -432,6 +432,10 @@ function overviewPose(a){
 function setOrbit(){const o=overviewPose(orbitA);camera.position.copy(o.pos);camera.quaternion.copy(o.q);}
 setOrbit();
 function shuffle(n){const a=[...Array(n).keys()];for(let i=n-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+// 상자 문장: 서가에서는 빼고, 보존서고를 다녀온 뒤 빨간 책에서만 나옴
+const BOX_TEXT='이제 상자는 비었을까?';
+function boxSentence(){return DATA.sentences.find(x=>x.t===BOX_TEXT)||{t:BOX_TEXT,call:'107'};}
+function sentOrder(){const bx=DATA.sentences.findIndex(x=>x.t===BOX_TEXT);return shuffle(DATA.sentences.length).filter(i=>i!==bx);}
 
 // 화면을 잠깐 어둡게 했다가 중간에 fn 실행 (건너뛰기용)
 let fadeJ=null;
@@ -779,8 +783,8 @@ function showFragment(){
   if(fragment.lent){
     fragCv.width=fragCv.height=8; fragCv.getContext('2d').clearRect(0,0,8,8);
     fragEl.querySelector('p').textContent='';
-    fragEl.querySelector('.meta').textContent=`이미지 ${fragment.imgCall}`;
-    lentEl.innerHTML=fragment.limbo?`<b>대출 중</b><span>반납처 보존서고</span>`:`<b>대출 중</b><span>반납예정일 ${fmt(fragment.due)}</span>`; lentEl.style.display='flex';
+    fragEl.querySelector('.meta').textContent=fragment.limbo?`문장 ${boxSentence().call}`:`이미지 ${fragment.imgCall}`;
+    lentEl.innerHTML=fragment.limbo?`<b>${boxSentence().t}</b>`:`<b>대출 중</b><span>반납예정일 ${fmt(fragment.due)}</span>`; lentEl.style.display='flex';
     goEl.innerHTML=`<button data-a="back">돌려놓기</button>`; state='reading'; fragEl.style.display='flex'; return;
   }
   fragCv.style.imageRendering='pixelated';
@@ -1132,7 +1136,7 @@ function resetCollection(){
   memoUsed=false;
   lentOut.forEach(ii=>{const b=books[imgBook[ii]]; b.base=0.035; b.c=0; setBook(imgBook[ii]); outlines[ii].visible=true;}); lentOut.clear(); clearFloorBook();
   storedImg.forEach(ii=>{const bi=imgBook[ii], b=books[bi]; b.base=0.035; b.c=0; setBook(bi); outlines[ii].visible=true;});   // 담았던 책을 다시 검정으로
-  slots=[]; storedImg.clear(); SENT_ORDER=shuffle(DATA.sentences.length); pullCount=0; renderTray();
+  slots=[]; storedImg.clear(); SENT_ORDER=sentOrder(); pullCount=0; renderTray();
 }
 function again(){
   cancelAnimationFrame(RCP.raf); RCP.printing=false; actionsEl.classList.remove('on'); saveView.style.display='none'; titleIn.blur();
@@ -1157,7 +1161,7 @@ addEventListener('keydown',e=>{
 renderTray(); tray.style.opacity=0; tray.style.pointerEvents='none';
 hint.textContent='서가 정리 중…';
 
-DATA=DATA_INLINE; DATA.images.forEach(im=>{if(IMG_B64[im.src]) im.src='data:image/jpeg;base64,'+IMG_B64[im.src];}); placeFragments(); SENT_ORDER=shuffle(DATA.sentences.length); ready=true; showHint('서가로 내려가기');
+DATA=DATA_INLINE; DATA.images.forEach(im=>{if(IMG_B64[im.src]) im.src='data:image/jpeg;base64,'+IMG_B64[im.src];}); placeFragments(); SENT_ORDER=sentOrder(); ready=true; showHint('서가로 내려가기');
 const clock=new THREE.Clock();
 /* =========================================================
    빨간 책 → 보존서고 (limbo.html 을 같은 화면 위에 띄움)
