@@ -1168,15 +1168,34 @@ const clock=new THREE.Clock();
    ========================================================= */
 const RED={i:-1,shown:false,visited:false,stay:0,freeT:0,K:60,frame:null,ready:false,t0:0,obj:null,anim:null,home:null};
 function redTick(dt){
-  if(!RED.shown&&ready&&(state==='free'||state==='walking')){ RED.freeT+=dt; if(RED.freeT>(/[?&]red\b/.test(location.search)?5:120)||slots.length>=2) showRed(); }
+  const roam=ready&&(state==='free'||state==='walking');
+  // 30초 돌아다니거나 조각 하나 담으면 등장 (?red: 3초)
+  if(!RED.shown&&roam){ RED.freeT+=dt; if(RED.freeT>(/[?&]red\b/.test(location.search)?3:30)||slots.length>=1) showRed(); }
+  // 40초 안에 못 꺼내면 지금 보이는 쪽으로 다시 옮김
+  else if(RED.shown&&!RED.visited&&roam){ RED.seenT=(RED.seenT||0)+dt; if(RED.seenT>40) moveRed(); }
   if(RED.anim){ RED.anim(dt); }
 }
 function showRed(){
-  const cam=camera.position, cand=[];
-  books.forEach((b,i)=>{ if(fragOfBook.has(i)||b.level<2||b.level>3) return; const d=toWorld(b.face,b.x,b.y,b.z).distanceTo(cam); if(d>4&&d<13) cand.push(i); });
-  if(!cand.length) return;
-  const i=cand[Math.floor(Math.random()*cand.length)], b=books[i];
-  b.red=true; b.base=0.035; setBook(i); RED.i=i; RED.shown=true; preloadLimbo();
+  const i=pickRed(); if(i<0) return; const b=books[i];
+  RED.base0=b.base; b.red=true; b.base=0.035; setBook(i); RED.i=i; RED.shown=true; RED.seenT=0; preloadLimbo();
+}
+// 화면 안(가장자리 제외)에 보이고, 너무 멀지 않은 책을 우선으로 고름
+function pickRed(){
+  const cam=camera.position; let best=[], ok=[];
+  books.forEach((b,i)=>{ if(fragOfBook.has(i)||b.level<2||b.level>3||i===RED.i) return;
+    const w=toWorld(b.face,b.x,b.y,b.z), d=w.distanceTo(cam); if(d<2||d>12) return;
+    const s=w.clone().project(camera); if(s.z>1||Math.abs(s.x)>0.8||Math.abs(s.y)>0.7) return;
+    if(Math.abs(s.x)<0.15&&Math.abs(s.y)<0.15) return;   // 소실점 근처(작게 보이는 곳) 제외
+    (d<5.5?best:ok).push(i); });
+  const L=best.length?best:ok; return L.length?L[Math.floor(Math.random()*L.length)]:-1;
+}
+function moveRed(){
+  RED.seenT=0; if(state!=='free'&&state!=='walking') return;
+  const o=books[RED.i], cam=camera.position;
+  const w=toWorld(o.face,o.x,o.y,o.z), s=w.clone().project(camera); if(s.z<1&&Math.abs(s.x)<0.9&&Math.abs(s.y)<0.9&&w.distanceTo(cam)<10) return;   // 지금 보이면 그대로
+  const j=pickRed(); if(j<0) return;
+  o.red=false; o.base=RED.base0; setBook(RED.i);
+  const b=books[j]; RED.base0=b.base; b.red=true; b.base=0.035; setBook(j); RED.i=j;
 }
 function preloadLimbo(){
   if(RED.frame) return;
