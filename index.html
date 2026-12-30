@@ -748,7 +748,8 @@ function update(dt,time){
     const q=((walker.s%PER)+PER)%PER;
     let k=0,bd=1e9; for(let r=0;r<ROWS;r++){let dd=Math.abs(q-(sFace(ROW_FACE[r])+ROW_X[r]));dd=Math.min(dd,PER-dd);if(dd<bd){bd=dd;k=r;}}
     const where=Math.abs(walker.z)>LEN/2?'통로 끝':`${pad3(k*100)}번대 부근`;
-    hud.textContent=`모호의 도서관\n위치  ${where}\n채집  ${slots.length} / ${MAXS}`+(state==='walking'&&walk.p.len>7?`\n\n빈 곳을 누르면 건너뛰기`:'');
+    const ht=`모호의 도서관\n위치  ${where}\n채집  ${slots.length} / ${MAXS}`+(state==='walking'&&walk.p.len>7?`\n\n빈 곳을 누르면 건너뛰기`:'');
+    if(ht!==hud.dataset.t){ hud.dataset.t=ht; hud.textContent=ht; }
   }
 }
 
@@ -828,7 +829,7 @@ function putBack(){
 }
 function store(){
   fragEl.style.display='none';
-  storedImg.add(fragment.ii); slots.push(fragment);
+  storedImg.add(fragment.ii); slots.push(fragment); R(fragment.text); if(fragment.memo) R(fragment.memo);
   const hb=target.floor?imgBook[fragment.ii]:target.i;                    // 바닥 책이면 그 이미지의 서가 자리 책
   const sb=books[hb]; sb.base=0; sb.c=sb.c0; setBook(hb); outlines[fragment.ii].visible=false;     // 담은 책은 평범한 책으로
   if(target.floor) clearFloorBook();
@@ -979,27 +980,36 @@ function wrapLines(g,t,maxW){
   return out;
 }
 // 영수증 한 장을 그림. 화면용(W=화면 폭)과 저장용(W=360, 2배)이 같은 함수를 씀
+// 영수증은 그림(캔버스)이라 번역기가 못 읽음 → 글자를 화면에 안 보이는 칸에 먼저 두고,
+// 번역기가 바꿔 놓은 글자를 읽어서 그림. 번역을 안 켜면 원래 한국어 그대로.
+const RTX=document.createElement('div');
+RTX.style.cssText='position:fixed;left:0;top:0;width:100vw;height:100vh;opacity:0;pointer-events:none;z-index:-1;overflow:hidden;font-size:4px;line-height:1';
+RTX.setAttribute('aria-hidden','true'); document.body.appendChild(RTX);
+const RTXM=new Map();
+function R(t){ t=String(t); let el=RTXM.get(t); if(!el){ el=document.createElement('div'); el.textContent=t; RTX.appendChild(el); RTXM.set(t,el); } return (el.textContent||'').trim()||t; }
+function rtxSig(){ let a=''; RTXM.forEach(el=>a+=el.textContent+'|'); return a; }
+['대출 기록','서명','읽고 나서 직접 적기','청구기호','분류 불가','저자','익명의 독자','쪽수','대출일','보존서고 체류','이미지','문장','반납 시 각자의 페이지로 돌아갑니다.','모호의 도서관'].forEach(R);
 function paintReceipt(g,W,o){
   const M=22, CW=W-2*M, T=o.title||'', save=!!o.save, geo={};
   const txt=(t,x,yy,px,align,alpha)=>{ g.font=RF(px,false); g.textAlign=align||'left'; g.globalAlpha=alpha==null?1:alpha; g.fillStyle=RCOL.ink; g.fillText(t,x,yy); g.globalAlpha=1; };
   const row=(l,v,yy)=>{ txt(l,M,yy,11,'left',.6); txt(v,W-M,yy,11,'right'); };
   const hr=yy=>{ g.strokeStyle=RCOL.ink; g.lineWidth=1; g.setLineDash([3,3]); g.beginPath(); g.moveTo(M,yy+.5); g.lineTo(W-M,yy+.5); g.stroke(); g.setLineDash([]); };
   let y=34;
-  txt('대출 기록',M,y,11); y+=14; hr(y); y+=26;
-  txt('서명',M,y,11,'left',.6);
-  g.font=RF(11,false); const lw=CW-g.measureText('서명').width-16;
+  txt(R('대출 기록'),M,y,11); y+=14; hr(y); y+=26;
+  txt(R('서명'),M,y,11,'left',.6);
+  g.font=RF(11,false); const lw=CW-g.measureText(R('서명')).width-16;
   const tl=T?wrapLines(g,T,lw).slice(0,2):[];
   if(tl.length) tl.forEach((l,i)=>txt(l,W-M,y+i*20,11,'right'));
-  else if(!save) txt('읽고 나서 직접 적기',W-M,y,11,'right',.35);
+  else if(!save) txt(R('읽고 나서 직접 적기'),W-M,y,11,'right',.35);
   const lines=Math.max(1,tl.length);
   g.fillStyle=RCOL.ink; g.fillRect(W-M-lw,y+(lines-1)*20+5,lw,1);
   geo.title={x:W-M-lw,y:y-16,w:lw,h:(lines-1)*20+26,cx:W-M+2,cy:y-12+(lines-1)*20};
   y+=(lines-1)*20+24;
-  row('청구기호','분류 불가',y); y+=20;
-  row('저자','익명의 독자',y); y+=20;
-  row('쪽수',String(o.slots.length),y); y+=20;
-  row('대출일',fmt(RCP.date),y);
-  if(RED.stay>0){ y+=20; const m=Math.round(RED.stay*RED.K/60); row('보존서고 체류',`${Math.floor(m/60)}시간 ${m%60}분`,y); }
+  row(R('청구기호'),R('분류 불가'),y); y+=20;
+  row(R('저자'),R('익명의 독자'),y); y+=20;
+  row(R('쪽수'),String(o.slots.length),y); y+=20;
+  row(R('대출일'),fmt(RCP.date),y);
+  if(RED.stay>0){ y+=20; const m=Math.round(RED.stay*RED.K/60); row(R('보존서고 체류'),R(`${Math.floor(m/60)}시간 ${m%60}분`),y); }
   y+=14;
   o.slots.forEach((f,i)=>{
     hr(y); y+=18;
@@ -1007,13 +1017,13 @@ function paintReceipt(g,W,o){
     const im=RCP.imgs[i];
     if(im){ const sw=im.naturalWidth,sh=im.naturalHeight,s=Math.min(sw,sh); g.drawImage(im,(sw-s)/2,(sh-s)/2,s,s,M,y,CW,CW); }
     y+=CW+22;
-    g.font=RF(11,false); const ls=wrapLines(g,f.text,CW);
+    g.font=RF(11,false); const ls=wrapLines(g,R(f.text),CW);
     ls.forEach((l,j)=>txt(l,M,y+j*21,11)); y+=(ls.length-1)*21+20;
-    txt('이미지 '+f.imgCall+' / 문장 '+f.senCall,M,y,11,'left',.6); y+=16;
+    txt(R('이미지')+' '+f.imgCall+' / '+R('문장')+' '+f.senCall,M,y,11,'left',.6); y+=16;
   });
   const mf=o.slots.find(f=>f.memo);
   if(mf){
-    y+=10; g.font=RF(11,false); const ml=wrapLines(g,mf.memo,CW*0.62);
+    y+=10; g.font=RF(11,false); const ml=wrapLines(g,R(mf.memo),CW*0.62);
     const mw=CW*0.7, mh=ml.length*18+22;
     g.save(); g.translate(M+CW*0.18+mw/2,y+mh/2); g.rotate(-0.04);
     g.fillStyle=RCOL.memo; g.fillRect(-mw/2,-mh/2,mw,mh);
@@ -1022,13 +1032,13 @@ function paintReceipt(g,W,o){
     g.restore(); y+=mh+18;
   }
   hr(y); y+=26;
-  txt('반납 시 각자의 페이지로 돌아갑니다.',M,y,11); y+=18;
+  txt(R('반납 시 각자의 페이지로 돌아갑니다.'),M,y,11); y+=18;
   if(window.qrcode){
     try{
       const qr=qrcode(0,'M'); qr.addData(LIB_URL); qr.make(); const n=qr.getModuleCount(), S=64, cs=S/n;
       y+=8; g.fillStyle=RCOL.ink;
       for(let r=0;r<n;r++)for(let c=0;c<n;c++) if(qr.isDark(r,c)) g.fillRect(M+c*cs,y+r*cs,Math.ceil(cs),Math.ceil(cs));
-      txt('모호의 도서관',M+S+12,y+S-4,11,'left',.6);
+      txt(R('모호의 도서관'),M+S+12,y+S-4,11,'left',.6);
       y+=S;
     }catch(e){}
   }
@@ -1069,6 +1079,7 @@ function renderReceipt(cv,W,scale,save){
 }
 function rcptWidth(){ return Math.min(360,innerWidth-40); }
 function drawScreenReceipt(){
+  rtxDrawn=rtxSig();
   const W=rcptWidth(); bookEl.style.setProperty('--RW',W+'px');
   const r=renderReceipt(rcv,W,Math.min(2,devicePixelRatio||1),false); RCP.geo=r.geo; RCP.H=r.H;
   const t=r.geo.title;
@@ -1081,6 +1092,8 @@ async function loadRcptAssets(){
   try{ await Promise.all([document.fonts.load(RF(13,false),'가나다0'),document.fonts.load(RF(13,true),'가나다0')]); }catch(e){}
 }
 function turnPage(){}   // (예전 책 넘기기 — 디버그 호환)
+let rtxDrawn='';
+function rtxRecheck(n=0){ if(state!=='book'||RCP.printing) return; if(rtxSig()!==rtxDrawn) drawScreenReceipt(); if(n<4) setTimeout(()=>rtxRecheck(n+1),800); }
 async function showBook(){
   RCP.serial=String(1000+Math.floor(Math.random()*9000)); RCP.date=new Date();
   titleIn.value=''; rcaret.style.display='none'; actionsEl.classList.remove('on');
@@ -1096,7 +1109,7 @@ async function showBook(){
     feed.style.height=Math.round(H*Math.min(1,Math.max(0,e))+(k>=1?0:0))+'px';
     if(now-RCP.snd>1150&&k<.97){ RCP.snd=now; Snd.printer(); }
     if(k<1) RCP.raf=requestAnimationFrame(step);
-    else { RCP.printing=false; feed.classList.add('done'); feed.style.height=''; rcaret.style.display='block'; actionsEl.classList.add('on'); if(!TOUCH) titleIn.focus({preventScroll:true}); }
+    else { RCP.printing=false; feed.classList.add('done'); feed.style.height=''; rtxRecheck(); rcaret.style.display='block'; actionsEl.classList.add('on'); if(!TOUCH) titleIn.focus({preventScroll:true}); }
   };
   RCP.raf=requestAnimationFrame(step);
 }
