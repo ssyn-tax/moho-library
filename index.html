@@ -485,10 +485,15 @@ for(let k=0;k<ROWS;k++) for(const d of [-1,1]){const f=ROW_FACE[k],x=+(ROW_X[k]+
 const AISLES=FACE_AISLES.flatMap((xs,f)=>xs.map(x=>sFace(f)+x));
 const wrapNear=(s,ref)=>s+PER*Math.round((ref-s)/PER);
 const inCorr=z=>Math.abs(z)>LEN/2+0.01;
+// 모서리 띠: 한 면의 가장 바깥 통로 ~ 옆 면의 가장 바깥 통로 사이엔 서가가 없음 → 서가 중간에서도 옆 면으로 넘어갈 수 있음
+const CORNERS=[0,1,2,3].map(f=>[sFace(f)+Math.max(...FACE_AISLES[f]), sFace(f+1)+Math.min(...FACE_AISLES[(f+1)%4])]);
+function cornerOf(s){ for(const [lo,hi] of CORNERS){ const w=wrapNear(s,(lo+hi)/2); if(w>=lo-0.02&&w<=hi+0.02) return {lo:lo+(w-s)*0,hi,lo0:lo,off:s-w}; } return null; }
 function route(cur,tg){
   const cs=cur.x, cz=cur.y, ts=wrapNear(tg.x,cs), tz=tg.y, pts=[cur.clone()];
   const cC=inCorr(cz), tC=inCorr(tz);
-  if(!cC&&!tC){
+  const cA=cornerOf(cs), cB=cornerOf(ts);
+  if(!cC&&!tC&&cA&&cB&&cA.lo0===cB.lo0){ /* 같은 모서리 띠: 곧장 */ }
+  else if(!cC&&!tC){
     if(Math.abs(cs-ts)>0.01){const zc=(Math.abs(cz-CORR)+Math.abs(tz-CORR))<(Math.abs(cz+CORR)+Math.abs(tz+CORR))?CORR:-CORR; pts.push(new V2(cs,zc),new V2(ts,zc));}
   } else if(!cC&&tC) pts.push(new V2(cs,tz));
   else if(cC&&!tC) pts.push(new V2(ts,cz));
@@ -592,9 +597,14 @@ function kbMove(dt,time){
     let ds=fwd.dot(e0.tan), dz=fwd.z; const n=Math.hypot(ds,dz)||1; ds/=n; dz/=n;
     const step=1.7*dt; let {s,z}=walker;
     const nearA=()=>AISLES.map(x=>wrapNear(x,s)).sort((p,q)=>Math.abs(p-s)-Math.abs(q-s))[0];
-    if(Math.abs(z)>=EDGE-0.001){
+    const cn=Math.abs(z)<EDGE-0.001?cornerOf(s):null;
+    if(cn&&(Math.abs(ds)>Math.abs(dz)*0.6||(s-cn.off>cn.lo0+0.05&&s-cn.off<cn.hi-0.05))){
+      // 모서리 띠(서가 없는 곳): 앞뒤좌우 자유, 띠 밖(서가 쪽)으로는 못 나감
       s+=ds*step; z+=dz*step;
-      if(Math.abs(z)<EDGE){                                    // 서가 쪽으로 들어가려 함 → 통로 입구일 때만
+      const lo=cn.lo0+cn.off, hi=cn.hi+cn.off; s=Math.max(lo,Math.min(hi,s));
+    } else if(Math.abs(z)>=EDGE-0.001){
+      s+=ds*step; z+=dz*step;
+      if(Math.abs(z)<EDGE&&!cornerOf(s)){                      // 서가 쪽으로 들어가려 함 → 통로 입구(또는 모서리 띠)일 때만
         const a=nearA();
         if(Math.abs(a-s)<0.35) s=a;
         else { z=Math.sign(z)*EDGE; s+=Math.sign(a-s)*Math.min(step*Math.abs(dz),Math.abs(a-s)); }   // 입구 쪽으로 미끄러짐
